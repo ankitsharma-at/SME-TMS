@@ -1,0 +1,13 @@
+{
+  "name": "SME Group TMS",
+  "short_name": "SME TMS",
+  "description": "SME TerraCore transport management, managed by SME Group",
+  "start_url": "/#/tms",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#0b2a6b",
+  "icons": [
+    { "src": "/logos/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/logos/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
