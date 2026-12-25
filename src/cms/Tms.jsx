@@ -10,15 +10,21 @@ const norm = (v = '') => String(v).toUpperCase().replace(/[^A-Z0-9]/g, '')
 const iso = (mins = 0) => new Date(Date.now() + mins * 60000).toISOString()
 const dateISO = () => today()
 const safe = (v) => String(v ?? '')
+// Backend's add action historically initializes records with status "new".
+// Treat it like "registered" so the registered-stage actions are available.
 const statusOf = (row) => {
   const status = safe(row?.[VS] || 'registered')
-  // Older Apps Script records may initialize vehicles as "new".
   return status === 'new' ? 'registered' : status
 }
-const hasValue = (value) => value !== '' && value !== null && value !== undefined
+const numericValue = (value) => {
+  const n = Number(String(value ?? '').replace(/[₹,\s]/g, ''))
+  return Number.isFinite(n) ? n : 0
+}
+// Completion is determined only by saved net dispatch weight AND loading received.
+// Rawana/status flags are intentionally not part of this test.
 const isCompletedRow = (row) =>
-  statusOf(row) === 'weighment_completed' ||
-  (Boolean(row['Weighment Saved At']) && hasValue(row['Net Dispatch from mines']))
+  numericValue(row['Net Dispatch from mines']) > 0 &&
+  numericValue(row['Loading Received']) > 0
 const rawanaTimer = (r) => Number(r['Timer (min)'] || 180)
 const expiry = (r) => new Date(r['Confirm By'] || new Date(new Date(r['Rawana At'] || 0).getTime() + rawanaTimer(r) * 60000)).getTime()
 const fmt = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` }
@@ -105,18 +111,6 @@ function VehicleCard({ row, now, busy, plantLocationUrl, timerMinutes, update, s
           </span>
         </Btn>
 
-        {/* Direct confirmation action: do not make this critical step hide inside the menu */}
-        {status === 'rawana_unconfirmed' && (
-          <Btn
-            v="navy"
-            size="md"
-            className="col-span-3 sm:col-span-auto"
-            onClick={() => mark('rawana_confirmed', { [RS]: 'confirmed', 'Rawana Confirmed At': iso() })}
-          >
-            Confirm Rawana
-          </Btn>
-        )}
-
         {/* Three-dot menu */}
         {!isComplete && (
           <details className="relative">
@@ -174,6 +168,12 @@ function VehicleCard({ row, now, busy, plantLocationUrl, timerMinutes, update, s
                     View failure note
                   </button>
                 </>
+              )}
+
+              {status === 'rawana_unconfirmed' && (
+                <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('rawana_confirmed', { [RS]: 'confirmed', 'Rawana Confirmed At': iso() })}>
+                  Confirm Rawana at weighbridge
+                </button>
               )}
 
               {status === 'rawana_confirmed' && (
@@ -270,10 +270,7 @@ const [completedMonth, setCompletedMonth] = useState(
     safe(row['Driver Mobile']).includes(needle) ||
     safe(row.Transporter).toLowerCase().includes(needle)
 
-  const toNumber = (value) => {
-    const parsed = Number(String(value ?? 0).replace(/[₹,\s]/g, ''))
-    return Number.isFinite(parsed) ? parsed : 0
-  }
+  const toNumber = numericValue
 
   const getDispatchDate = (row) =>
     safe(row['Dispatch Date'] || row['Date']).slice(0, 10)
@@ -338,10 +335,10 @@ const [completedMonth, setCompletedMonth] = useState(
       .map(([date, vehicles]) => {
         const totals = vehicles.reduce(
           (sum, row) => {
-            const dispatchValue = hasValue(row['Net Dispatch from mines'])
-              ? row['Net Dispatch from mines']
-              : row['Net Dispatch (MT) at Weight bridge']
-            sum.netDispatch += toNumber(dispatchValue)
+            sum.netDispatch += toNumber(
+              row['Net Dispatch from mines'] ??
+              row['Net Dispatch (MT) at Weight bridge']
+            )
 
             sum.correction += toNumber(row.Correction)
 
@@ -382,7 +379,7 @@ const [completedMonth, setCompletedMonth] = useState(
       <Panel title="Paste many vehicles" sub="Each line: vehicle number followed by a 10-digit driver mobile number."><textarea className="min-h-[145px] w-full resize-y rounded-[10px] border border-[#dfe5ed] bg-[#fbfcfe] p-3 text-base leading-7 outline-none sm:text-xs" placeholder={'RJ14GA1234 9876543210\nRJ27GB5678 9123456780'} value={bulk} onChange={(e) => setBulk(e.target.value)}/><div className="mt-2.5 flex flex-wrap gap-2"><select className={`${inp} min-w-[170px] flex-1`} value={bulkTransporter} onChange={(e) => setBulkTransporter(e.target.value)}><option value="">Transporter for all</option>{data.transporters.map((t) => <option key={t}>{t}</option>)}</select><Btn v="navy" size="md" onClick={() => { const parsed = parseBulk(); parsed.length ? (addVehicles(parsed, bulkTransporter), setBulk('')) : setError('Could not detect vehicle number and 10-digit mobile numbers.') }}>Add {parseBulk().length || ''} vehicles</Btn></div></Panel>
       <div className="flex flex-col gap-4"><Panel title="Add one vehicle"><div className="flex flex-col gap-3"><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Vehicle number<input className={inp} placeholder="RJ14GA1234" value={one.vehicle} onChange={(e) => setOne({ ...one, vehicle: e.target.value })}/></label><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Driver mobile<input className={inp} inputMode="tel" placeholder="10 digits" value={one.mobile} onChange={(e) => setOne({ ...one, mobile: e.target.value })}/></label><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Transporter<select className={inp} value={one.transporter} onChange={(e) => setOne({ ...one, transporter: e.target.value })}><option value="">Select</option>{data.transporters.map((t) => <option key={t}>{t}</option>)}</select></label><Btn v="navy" size="md" onClick={() => /^[6-9]\d{9}$/.test(one.mobile.replace(/\D/g, '').slice(-10)) && one.vehicle ? (addVehicles([{ vehicle: one.vehicle, mobile: one.mobile.replace(/\D/g, '').slice(-10) }], one.transporter), setOne({ vehicle: '', mobile: '', transporter: one.transporter })) : setError('Enter a vehicle number and valid 10-digit mobile.')}>Add vehicle</Btn></div></Panel><Panel title="Transporters"><div className="flex gap-2"><input className={`${inp} flex-1`} placeholder="New transporter" value={newTransporter} onChange={(e) => setNewTransporter(e.target.value)}/><Btn v="soft" size="md" onClick={() => newTransporter.trim() && (run('transporter', { name: newTransporter.trim() }), setNewTransporter(''))}>Save</Btn></div></Panel></div>
     </div> : <>
-      {tab === 'today' && <><StatGrid><Stat label="Vehicles in dispatch flow" value={todayRows.length} tone="dark"/><Stat label="Awaiting arrival" value={todayRows.filter((r) => ['registered', 'on_the_way', 'at_transport_office', 'delayed_tomorrow'].includes(r[VS])).length} tone="amber"/><Stat label="Rawana unconfirmed" value={todayRows.filter((r) => r[VS] === 'rawana_unconfirmed').length} tone="blue"/><Stat label="Completed" value={todayRows.filter(isCompletedRow).length} tone="green"/></StatGrid>
+      {tab === 'today' && <><StatGrid><Stat label="Vehicles in dispatch flow" value={todayRows.length} tone="dark"/><Stat label="Awaiting arrival" value={todayRows.filter((r) => ['registered', 'on_the_way', 'at_transport_office', 'delayed_tomorrow'].includes(statusOf(r))).length} tone="amber"/><Stat label="Rawana unconfirmed" value={todayRows.filter((r) => r[VS] === 'rawana_unconfirmed').length} tone="blue"/><Stat label="Completed" value={todayRows.filter(isCompletedRow).length} tone="green"/></StatGrid>
         <div className="mb-3 grid gap-3 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Plant location link (Google Maps)<input className={inp} placeholder="https://maps.app.goo.gl/…" defaultValue={data.settings.plantLocationUrl} key={data.settings.plantLocationUrl} onBlur={(e) => e.target.value !== (data.settings.plantLocationUrl || '') && setting('plantLocationUrl', e.target.value)}/></label><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Central e-Rawana expiry timer (minutes)<input type="number" min="1" className={inp} value={timerMinutes} onChange={(e) => setTimerMinutes(Math.max(1, Number(e.target.value) || 180))} onBlur={() => setting('rawanaTimerMinutes', String(timerMinutes))}/><small className="text-[#697789]">Default: 180 minutes (3 hours)</small></label></div>
       </>}
       
