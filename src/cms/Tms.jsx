@@ -195,6 +195,10 @@ export default function Tms({ token, onAuthError }) {
   const [one, setOne] = useState({ vehicle: '', mobile: '', transporter: '' }), [bulk, setBulk] = useState(''), [bulkTransporter, setBulkTransporter] = useState(''), [newTransporter, setNewTransporter] = useState('')
   const [timerMinutes, setTimerMinutes] = useState(Number(data.settings.rawanaTimerMinutes || 180))
   const expiredHandled = useRef(new Set())
+  const [incompleteFilter, setIncompleteFilter] = useState('all')
+const [completedMonth, setCompletedMonth] = useState(
+  new Date().toISOString().slice(0, 7)
+)
 
   const run = async (action, payload = {}) => {
     setBusy(true); setError('')
@@ -244,16 +248,128 @@ export default function Tms({ token, onAuthError }) {
     const sheet = XLSX.utils.json_to_sheet(data.rows, { header: EXPORT_COLS }), book = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(book, sheet, 'Dispatch'); XLSX.writeFile(book, `vehicle-dispatch-${today()}.xlsx`)
   }
-  const rows = useMemo(() => {
+  
+  // Search filter
+  const matchesSearch = (row, needle) =>
+    !needle ||
+    norm(row['Vehicle Number']).includes(norm(needle)) ||
+    safe(row['Driver Mobile']).includes(needle) ||
+    safe(row.Transporter).toLowerCase().includes(needle)
+
+  const isCompletedRow = (row) => {
+    const status = safe(row[VS])
+    return (
+      status === 'weighment_completed' ||
+      (
+        row['Weighment Saved At'] &&
+        row['Net Dispatch from mines'] !== '' &&
+        row['Net Dispatch from mines'] != null
+      )
+    )
+  }
+
+  const toNumber = (value) => {
+    const parsed = Number(String(value ?? 0).replace(/[₹,\s]/g, ''))
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+
+  const getDispatchDate = (row) =>
+    safe(row['Dispatch Date'] || row['Date']).slice(0, 10)
+
+  // All incomplete vehicles — regardless of date
+  const incompleteRows = useMemo(() => {
     const needle = search.toLowerCase().trim()
+
+    return data.rows
+      .filter((row) => !isCompletedRow(row))
+      .filter((row) => {
+        const status = safe(row[VS])
+
+        const matchesStatus =
+          incompleteFilter === 'all' ||
+          (incompleteFilter === 'awaiting' &&
+            ['registered', 'on_the_way', 'at_transport_office', 'delayed_tomorrow'].includes(status)) ||
+          (incompleteFilter === 'arrived' &&
+            ['arrived', 'loaded'].includes(status)) ||
+          (incompleteFilter === 'rawana' &&
+            status === 'rawana_unconfirmed') ||
+          (incompleteFilter === 'failed' &&
+            status === 'rawana_generation_failed') ||
+          (incompleteFilter === 'blacklisted' &&
+            status === 'blacklisted')
+
+        return matchesStatus && matchesSearch(row, needle)
+      })
+      .reverse()
+  }, [data.rows, search, incompleteFilter])
+
+  // Completed vehicles for selected month
+  const completedRows = useMemo(() => {
+    const needle = search.toLowerCase().trim()
+
     return data.rows.filter((row) => {
-      const completed = row[VS] === 'weighment_completed'
-      const visibleToday = row['Dispatch Date'] === today() || row.Date === today() || !completed
-      const visibleHistory = !historyDate || row['Dispatch Date'] === historyDate || row.Date === historyDate
-      return (tab === 'history' ? visibleHistory : visibleToday) && (!needle || norm(row['Vehicle Number']).includes(norm(needle)) || safe(row['Driver Mobile']).includes(needle) || safe(row.Transporter).toLowerCase().includes(needle))
-    }).reverse()
-  }, [data.rows, search, historyDate, tab])
-  const todayRows = data.rows.filter((r) => r['Dispatch Date'] === today() || r.Date === today())
+      const date = getDispatchDate(row)
+
+      return (
+        isCompletedRow(row) &&
+        date.startsWith(completedMonth) &&
+        matchesSearch(row, needle)
+      )
+    })
+  }, [data.rows, search, completedMonth])
+
+  // Group completed vehicles by dispatch date
+  const completedDateGroups = useMemo(() => {
+    const groups = {}
+
+    completedRows.forEach((row) => {
+      const date = getDispatchDate(row)
+      if (!date) return
+
+      if (!groups[date]) groups[date] = []
+
+      groups[date].push(row)
+    })
+
+    return Object.entries(groups)
+      .sort(([dateA], [dateB]) => dateB.localeCompare(dateA))
+      .map(([date, vehicles]) => {
+        const totals = vehicles.reduce(
+          (sum, row) => {
+            sum.netDispatch += toNumber(
+              row['Net Dispatch from mines'] ??
+              row['Net Dispatch (MT) at Weight bridge']
+            )
+
+            sum.correction += toNumber(row.Correction)
+
+            sum.loadingReceived += toNumber(row['Loading Received'])
+
+            sum.correctionFees += toNumber(row['Correction amount'])
+
+            return sum
+          },
+          {
+            netDispatch: 0,
+            correction: 0,
+            loadingReceived: 0,
+            correctionFees: 0,
+          }
+        )
+
+        return {
+          date,
+          vehicles,
+          count: vehicles.length,
+          totals,
+        }
+      })
+  }, [completedRows])
+
+  const todayRows = data.rows.filter(
+    (row) => getDispatchDate(row) === today()
+  )
+
   const setting = (key, value) => run('setting', { key, value })
 
   return <main className="mx-auto max-w-[1120px] px-4 py-8 sm:px-6">
@@ -267,10 +383,186 @@ export default function Tms({ token, onAuthError }) {
       {tab === 'today' && <><StatGrid><Stat label="Vehicles in dispatch flow" value={todayRows.length} tone="dark"/><Stat label="Awaiting arrival" value={todayRows.filter((r) => ['registered', 'on_the_way', 'at_transport_office', 'delayed_tomorrow'].includes(r[VS])).length} tone="amber"/><Stat label="Rawana unconfirmed" value={todayRows.filter((r) => r[VS] === 'rawana_unconfirmed').length} tone="blue"/><Stat label="Completed" value={todayRows.filter((r) => r[VS] === 'weighment_completed').length} tone="green"/></StatGrid>
         <div className="mb-3 grid gap-3 sm:grid-cols-2"><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Plant location link (Google Maps)<input className={inp} placeholder="https://maps.app.goo.gl/…" defaultValue={data.settings.plantLocationUrl} key={data.settings.plantLocationUrl} onBlur={(e) => e.target.value !== (data.settings.plantLocationUrl || '') && setting('plantLocationUrl', e.target.value)}/></label><label className="flex flex-col gap-1.5 text-[11px] font-bold text-[#536174]">Central e-Rawana expiry timer (minutes)<input type="number" min="1" className={inp} value={timerMinutes} onChange={(e) => setTimerMinutes(Math.max(1, Number(e.target.value) || 180))} onBlur={() => setting('rawanaTimerMinutes', String(timerMinutes))}/><small className="text-[#697789]">Default: 180 minutes (3 hours)</small></label></div>
       </>}
-      <div className="mb-3 flex flex-wrap gap-2"><input className={`${inp} min-w-[200px] flex-1`} placeholder="Search vehicle, mobile or transporter" value={search} onChange={(e) => setSearch(e.target.value)}/>{tab === 'history' && <input type="date" className={inp} value={historyDate} onChange={(e) => setHistoryDate(e.target.value)}/>}</div>
-      {tab === 'history' && <p className="my-3 text-[11px] text-[#8591a0]">{rows.length} records</p>}
-      {!rows.length && (loaded ? <Empty>No vehicles found. Add vehicles from the Add vehicles tab.</Empty> : <Empty>Loading vehicles…</Empty>)}
-      <div className="flex flex-col gap-2.5">{rows.map((row) => <VehicleCard key={row.ID} row={row} now={now} busy={busy} plantLocationUrl={data.settings.plantLocationUrl} timerMinutes={timerMinutes} update={update} shareLocation={shareLocation} saveWeighment={saveWeighment} setError={setError}/>)}</div>
+      
+      {/* Search */}
+      <div className="mb-3">
+        <input
+          className={`${inp} w-full`}
+          placeholder="Search vehicle, mobile or transporter"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+
+      {/* INCOMPLETE VEHICLES */}
+      {tab === 'today' && (
+        <>
+          <div className="mb-3 flex gap-2 overflow-x-auto pb-2">
+            {[
+              ['all', 'All Incomplete'],
+              ['awaiting', 'Awaiting Arrival'],
+              ['arrived', 'Arrived / Loaded'],
+              ['rawana', 'Rawana Unconfirmed'],
+              ['failed', 'Rawana Failed'],
+              ['blacklisted', 'Blacklisted'],
+            ].map(([key, title]) => (
+              <button
+                key={key}
+                onClick={() => setIncompleteFilter(key)}
+                className={`shrink-0 rounded-lg border px-3 py-2 text-xs font-bold ${
+                  incompleteFilter === key
+                    ? 'border-[#173675] bg-[#173675] text-white'
+                    : 'border-[#dfe5ed] bg-white text-[#536174]'
+                }`}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+
+          <p className="mb-3 text-xs text-[#8591a0]">
+            {incompleteRows.length} incomplete vehicles
+          </p>
+
+          {!incompleteRows.length ? (
+            <Empty>No incomplete vehicles found.</Empty>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              {incompleteRows.map((row) => (
+                <VehicleCard
+                  key={row.ID}
+                  row={row}
+                  now={now}
+                  busy={busy}
+                  plantLocationUrl={data.settings.plantLocationUrl}
+                  timerMinutes={timerMinutes}
+                  update={update}
+                  shareLocation={shareLocation}
+                  saveWeighment={saveWeighment}
+                  setError={setError}
+                />
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* COMPLETED DISPATCHES */}
+      {tab === 'history' && (
+        <>
+          <label className="mb-4 flex flex-col gap-1.5 text-xs font-bold text-[#536174]">
+            Select dispatch month
+            <input
+              type="month"
+              className={inp}
+              value={completedMonth}
+              onChange={(e) => setCompletedMonth(e.target.value)}
+            />
+          </label>
+
+          <p className="mb-3 text-xs text-[#8591a0]">
+            {completedDateGroups.length} dispatch dates ·{' '}
+            {completedRows.length} completed vehicles
+          </p>
+
+          {!completedDateGroups.length ? (
+            <Empty>No completed dispatches found for this month.</Empty>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {completedDateGroups.map((group) => (
+                <details
+                  key={group.date}
+                  className="overflow-hidden rounded-xl border border-[#dfe5ed] bg-white shadow-sm"
+                >
+                  <summary className="cursor-pointer list-none p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h3 className="font-bold text-[#172334]">
+                          {new Date(
+                            `${group.date}T12:00:00`
+                          ).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </h3>
+
+                        <p className="mt-1 text-xs text-[#8591a0]">
+                          {group.count} vehicles dispatched
+                        </p>
+                      </div>
+
+                      <span className="text-xl font-bold text-[#536174]">
+                        +
+                      </span>
+                    </div>
+                  </summary>
+
+                  {/* DAILY DASHBOARD TOTALS */}
+                  <div className="border-t border-[#edf0f4] p-3">
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      <div className="rounded-lg bg-[#eaf3ff] p-3">
+                        <small className="text-xs text-[#3677b7]">
+                          Net Dispatch
+                        </small>
+                        <p className="text-lg font-extrabold text-[#234b86]">
+                          {group.totals.netDispatch.toFixed(2)} MT
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-[#e8f7ef] p-3">
+                        <small className="text-xs text-[#16835e]">
+                          Loading Received
+                        </small>
+                        <p className="text-lg font-extrabold text-[#16835e]">
+                          ₹{Math.round(group.totals.loadingReceived).toLocaleString('en-IN')}
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-[#f4f6f9] p-3">
+                        <small className="text-xs text-[#697789]">
+                          Correction
+                        </small>
+                        <p className="text-lg font-extrabold text-[#172334]">
+                          {group.totals.correction.toFixed(2)} MT
+                        </p>
+                      </div>
+
+                      <div className="rounded-lg bg-[#fff2dc] p-3">
+                        <small className="text-xs text-[#a56c15]">
+                          Correction Fees
+                        </small>
+                        <p className="text-lg font-extrabold text-[#a56c15]">
+                          ₹{Math.round(group.totals.correctionFees).toLocaleString('en-IN')}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* VEHICLES FOR THIS DATE */}
+                    <div className="mt-3 flex flex-col gap-2.5">
+                      {group.vehicles.map((row) => (
+                        <VehicleCard
+                          key={row.ID}
+                          row={row}
+                          now={now}
+                          busy={busy}
+                          plantLocationUrl={data.settings.plantLocationUrl}
+                          timerMinutes={timerMinutes}
+                          update={update}
+                          shareLocation={shareLocation}
+                          saveWeighment={saveWeighment}
+                          setError={setError}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
     </>}
   </main>
 }
