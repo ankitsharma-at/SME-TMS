@@ -111,6 +111,44 @@ function VehicleCard({ row, now, busy, plantLocationUrl, timerMinutes, update, s
           </span>
         </Btn>
 
+        {/* Always-visible workflow actions; Call Status does not gate progression */}
+        {!isComplete && ['registered', 'on_the_way', 'at_transport_office', 'delayed_tomorrow'].includes(status) && (
+          <Btn
+            v="navy"
+            className="!min-w-0 !px-2 sm:!px-3"
+            onClick={() => mark('arrived', { 'Arrived At': iso(), 'Arrival Date': dateISO() })}
+          >
+            <span className="text-xs sm:text-sm">Arrived</span>
+          </Btn>
+        )}
+        {!isComplete && status === 'arrived' && (
+          <Btn
+            v="navy"
+            className="!min-w-0 !px-2 sm:!px-3"
+            onClick={() => mark('loaded', { 'Loaded At': iso() })}
+          >
+            <span className="text-xs sm:text-sm">Mark Loaded</span>
+          </Btn>
+        )}
+        {!isComplete && status === 'loaded' && (
+          <Btn
+            v="navy"
+            className="!min-w-0 !px-2 sm:!px-3"
+            onClick={beginRawana}
+          >
+            <span className="text-xs sm:text-sm">e-Rawana Generated</span>
+          </Btn>
+        )}
+        {!isComplete && status === 'rawana_unconfirmed' && (
+          <Btn
+            v="navy"
+            className="!min-w-0 !px-2 sm:!px-3"
+            onClick={() => mark('rawana_confirmed', { [RS]: 'confirmed', 'Rawana Confirmed At': iso() })}
+          >
+            <span className="text-xs sm:text-sm">Confirm Rawana</span>
+          </Btn>
+        )}
+
         {/* Three-dot menu */}
         {!isComplete && (
           <details className="relative">
