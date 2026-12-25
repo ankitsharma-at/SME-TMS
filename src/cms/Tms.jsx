@@ -55,27 +55,130 @@ function VehicleCard({ row, now, busy, plantLocationUrl, timerMinutes, update, s
     update(row, { [VS]: 'rawana_unconfirmed', [RS]: 'unconfirmed', 'Rawana At': generatedAt, 'Timer (min)': timerMinutes, 'Confirm By': iso(timerMinutes), 'Date': dispatchDate, 'Dispatch Date': dispatchDate, 'Rawana Generation Error': '' })
   }
   const markExpired = () => mark('blacklisted', { [RS]: 'expired', 'Blacklisted At': iso(), 'Blacklist Reason': 'Rawana confirmation expiry' })
-  return <article className={`rounded-[14px] border border-l-[5px] border-[#e6eaf0] bg-white p-4 shadow-sm ${VCHIP[status] ? '' : ''}`}>
+  return <article className={`rounded-[14px] border border-l-[5px] border-[#e6eaf0] bg-white p-3 sm:p-4 shadow-sm ${VCHIP[status] ? '' : ''}`}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 flex-1 basis-60">
         <div className="flex flex-wrap items-center gap-2"><h3 className="font-display text-base font-extrabold tracking-wide text-ink">{row['Vehicle Number']}</h3><Chip className={VCHIP[status] || 'bg-[#eef1f5] text-[#5d6978]'}>{label(status)}</Chip>{row[CS] && <Chip className={row[CS] === 'answered' ? 'bg-[#e8f7f0] text-[#18835e]' : 'bg-[#fff2dc] text-[#a56c15]'}>{label(row[CS])}</Chip>}</div>
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#8a95a3]"><span><b className="text-[#4d5c6e]">{row.Transporter || 'Transporter not set'}</b></span><span>{row['Driver Name'] || row['Driver Mobile']}</span><span>{row['Driver Mobile']}</span><span>Dispatch: {row['Dispatch Date'] || row.Date || '—'}</span></div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Btn as="a" v="call" href={callUrl}><Phone />Call</Btn>
-        <Btn v="wa" onClick={() => shareLocation(row)}><WhatsApp />WhatsApp</Btn>
-        <Btn v="soft" onClick={() => window.open(dmgUrl, '_blank', 'noopener,noreferrer')}>Check Rawana on DMG</Btn>
-        {!isComplete && <details className="relative"><summary className="cursor-pointer list-none rounded-lg border border-[#dfe5ed] px-3 py-2 text-lg font-bold leading-none text-[#536174]" aria-label="More actions">⋮</summary><div className="absolute right-0 z-20 mt-1 flex min-w-[220px] flex-col gap-1 rounded-xl border border-[#dfe5ed] bg-white p-2 shadow-xl">
-          {status === 'registered' && <><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('on_the_way', { 'Arrival Estimate': 'today' })}>Set: On the way</button><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('at_transport_office')}>Set: At transport office</button><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('delayed_tomorrow', { 'Expected Arrival Date': iso().slice(0, 10) })}>Delayed — arrives tomorrow</button></>}
-          {(status === 'on_the_way' || status === 'at_transport_office' || status === 'delayed_tomorrow') && <button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('arrived', { 'Arrived At': iso(), 'Arrival Date': dateISO() })}>Mark arrived at mines</button>}
-          {status === 'arrived' && <button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('loaded', { 'Loaded At': iso() })}>Mark loaded</button>}
-          {status === 'loaded' && <><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={beginRawana}>Mark e-Rawana generated</button><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('rawana_generation_failed', { [RS]: 'generation_failed', 'Rawana Generation Error': 'GPS / DMG site issue' })}>e-Rawana generation failed (GPS/DMG)</button></>}
-          {status === 'rawana_generation_failed' && <><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('loaded', { [RS]: 'not_generated' })}>Retry Rawana generation</button><button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => setError('Resolve the GPS/DMG issue, then retry Rawana generation.')}>View failure note</button></>}
-          {status === 'rawana_unconfirmed' && <button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => mark('rawana_confirmed', { [RS]: 'confirmed', 'Rawana Confirmed At': iso() })}>Confirm Rawana at weighbridge</button>}
-          {status === 'rawana_confirmed' && <button className="rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => setError('Enter the weighbridge net weight and correction in the weighment form below.')}>Enter weighment</button>}
-          <button className="rounded-md px-3 py-2 text-left text-sm text-red-600 hover:bg-red-50" onClick={() => window.confirm(`Delete ${row['Vehicle Number']}? This cannot be undone.`) && update(row, { __action: 'delete' })}>Delete vehicle</button>
-        </div></details>}
+      
+      <div className="grid w-full grid-cols-[0.8fr_1fr_1.25fr_44px] items-stretch gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+
+        {/* Call */}
+        <Btn
+          as="a"
+          v="call"
+          href={callUrl}
+          className="!min-w-0 !px-2 sm:!px-3"
+        >
+          <Phone />
+          <span className="text-xs sm:text-sm">Call</span>
+        </Btn>
+
+        {/* WhatsApp */}
+        <Btn
+          v="wa"
+          onClick={() => shareLocation(row)}
+          className="!min-w-0 !px-2 sm:!px-3"
+        >
+          <WhatsApp />
+          <span className="text-xs sm:text-sm">WhatsApp</span>
+        </Btn>
+
+        {/* DMG Rawana */}
+        <Btn
+          v="soft"
+          onClick={() => window.open(dmgUrl, '_blank', 'noopener,noreferrer')}
+          className="!min-w-0 !px-2 sm:!px-3"
+        >
+          <span className="text-xs sm:text-sm">
+            <span className="sm:hidden">DMG</span>
+            <span className="hidden sm:inline">Check Rawana on DMG</span>
+          </span>
+        </Btn>
+
+        {/* Three-dot menu */}
+        {!isComplete && (
+          <details className="relative">
+            <summary
+              className="flex h-full min-h-[40px] w-full cursor-pointer list-none items-center justify-center rounded-lg border border-[#dfe5ed] px-2 text-xl font-bold leading-none text-[#536174] hover:bg-slate-50"
+              aria-label="More actions"
+            >
+              ⋮
+            </summary>
+
+            <div className="absolute right-0 z-50 mt-2 flex min-w-[220px] flex-col gap-1 rounded-xl border border-[#dfe5ed] bg-white p-2 shadow-xl">
+              {status === 'registered' && (
+                <>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('on_the_way', { 'Arrival Estimate': 'today' })}>
+                    Set: On the way
+                  </button>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('at_transport_office')}>
+                    Set: At transport office
+                  </button>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('delayed_tomorrow', { 'Expected Arrival Date': iso().slice(0, 10) })}>
+                    Delayed — arrives tomorrow
+                  </button>
+                </>
+              )}
+
+              {(status === 'on_the_way' || status === 'at_transport_office' || status === 'delayed_tomorrow') && (
+                <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('arrived', { 'Arrived At': iso(), 'Arrival Date': dateISO() })}>
+                  Mark arrived at mines
+                </button>
+              )}
+
+              {status === 'arrived' && (
+                <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('loaded', { 'Loaded At': iso() })}>
+                  Mark loaded
+                </button>
+              )}
+
+              {status === 'loaded' && (
+                <>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={beginRawana}>
+                    Mark e-Rawana generated
+                  </button>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('rawana_generation_failed', { [RS]: 'generation_failed', 'Rawana Generation Error': 'GPS / DMG site issue' })}>
+                    e-Rawana generation failed
+                  </button>
+                </>
+              )}
+
+              {status === 'rawana_generation_failed' && (
+                <>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('loaded', { [RS]: 'not_generated' })}>
+                    Retry Rawana generation
+                  </button>
+                  <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => setError('Resolve the GPS/DMG issue, then retry Rawana generation.')}>
+                    View failure note
+                  </button>
+                </>
+              )}
+
+              {status === 'rawana_unconfirmed' && (
+                <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => mark('rawana_confirmed', { [RS]: 'confirmed', 'Rawana Confirmed At': iso() })}>
+                  Confirm Rawana at weighbridge
+                </button>
+              )}
+
+              {status === 'rawana_confirmed' && (
+                <button className="rounded-md px-3 py-3 text-left text-sm hover:bg-slate-50" onClick={() => setError('Enter the weighbridge net weight and correction in the weighment form below.')}>
+                  Enter weighment
+                </button>
+              )}
+
+              <button
+                className="rounded-md px-3 py-3 text-left text-sm text-red-600 hover:bg-red-50"
+                onClick={() => window.confirm(`Delete ${row['Vehicle Number']}? This cannot be undone.`) && update(row, { __action: 'delete' })}
+              >
+                Delete vehicle
+              </button>
+            </div>
+          </details>
+        )}
       </div>
+
     </div>
     {status === 'rawana_unconfirmed' && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#fff5f4] p-3"><div><b className="text-sm text-brand">e-Rawana unconfirmed</b><p className="text-xs text-[#697789]">Expiry: {row['Confirm By'] ? new Date(row['Confirm By']).toLocaleString() : '—'}</p></div><Countdown row={row} now={now}/>{expiry(row) <= now && <Btn v="red" onClick={markExpired}>Blacklist expired vehicle</Btn>}</div>}
     {status === 'rawana_generation_failed' && <p className="mt-3 rounded-lg bg-[#fff2dc] p-3 text-sm text-[#a56c15]">e-Rawana generation failed: {row['Rawana Generation Error'] || 'GPS / DMG site issue'}. Vehicle is not blacklisted; retry after resolving.</p>}
