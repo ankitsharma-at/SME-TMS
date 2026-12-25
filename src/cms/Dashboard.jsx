@@ -2,15 +2,16 @@
 import { useEffect, useMemo, useState } from 'react'
 import { call } from '../api'
 import { SESSION_ERR } from '../auth'
-import { num, f3, iso } from '../lib'
+import { f3, iso } from '../lib'
+import { VS, CS, NET, WB, LOAD, toNumber as num, isComplete, statusOf, isAwaitingArrival, dispatchDate, correctionFee } from '../dispatch'
 import { Btn, Chip, Empty, Err, PageHead, Panel, Stat, StatGrid, inp } from '../ui.jsx'
 
 const PERIODS = [['today', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All time']]
-const NET = 'Net Dispatch from mines', WB = 'Net Dispatch (MT) at Weight bridge', VS = 'Vehicle Status', CS = 'Call Status'
+const STAGES = [['Awaiting arrival', isAwaitingArrival], ['Arrived / loaded', (r) => ['arrived', 'loaded'].includes(statusOf(r))], ['Rawana', (r) => statusOf(r).startsWith('rawana')], ['Weighment / other', (r) => ['weighment_completed', 'blacklisted'].includes(statusOf(r))]]
 
 function group(rows, key) {
   const m = new Map()
-  rows.forEach((r) => { const k = String(r[key] || '').trim() || 'Not entered'; const g = m.get(k) || { k, v: 0, mt: 0 }; g.v++; g.mt += num(r[NET] || r[WB]); m.set(k, g) })
+  rows.forEach((r) => { const k = String(r[key] || '').trim() || 'Not entered'; const g = m.get(k) || { k, v: 0, mt: 0 }; g.v++; g.mt += num(r[NET]); m.set(k, g) })
   return [...m.values()].sort((a, b) => b.mt - a.mt || b.v - a.v)
 }
 function Table({ title, rows, label }) {
@@ -30,18 +31,19 @@ export default function Dashboard({ token, onAuthError }) {
 
   const { cur, alerts, pipe, trend } = useMemo(() => {
     const all = rows || [], t = iso(new Date()), from = per === 'all' ? '' : per === 'today' ? t : iso(new Date(Date.now() - (+per - 1) * 864e5))
-    const cur = all.filter((r) => !from || r.Date >= from)
-    const od = all.filter((r) => r[VS] === 'rawana' && r['Confirm By'] && new Date(r['Confirm By']).getTime() < now)
-    const fu = all.filter((r) => r[CS] === 'no_answer' && r['Next Follow-up'] && new Date(r['Next Follow-up']).getTime() <= now && r[VS] !== 'arrived')
-    const nw = all.filter((r) => r[VS] === 'arrived' && (r[WB] === '' || r[WB] === null))
-    const pipe = ['new', 'rawana', 'on_way', 'arrived'].map((s) => [s, cur.filter((r) => r[VS] === s).length])
-    const days = {}; all.forEach((r) => { if (r.Date) days[r.Date] = (days[r.Date] || 0) + num(r[NET] || r[WB]) })
+    const done = all.filter(isComplete), open = all.filter((r) => !isComplete(r))
+    const cur = done.filter((r) => !from || (dispatchDate(r) >= from && dispatchDate(r) <= t))
+    const od = open.filter((r) => statusOf(r) === 'rawana_unconfirmed' && r['Confirm By'] && new Date(r['Confirm By']).getTime() < now)
+    const fu = open.filter((r) => r[CS] === 'no_answer' && r['Next Follow-up'] && new Date(r['Next Follow-up']).getTime() <= now && isAwaitingArrival(r))
+    const nw = open.filter((r) => statusOf(r) === 'rawana_confirmed')
+    const pipe = STAGES.map(([name, test]) => [name, open.filter(test).length])
+    const days = {}; done.forEach((r) => { const d = dispatchDate(r); if (d) days[d] = (days[d] || 0) + num(r[NET]) })
     const trend = Object.keys(days).sort().slice(-14).map((d) => [d, days[d]])
-    return { cur, alerts: [['Rawana confirmation overdue', od], ['Follow-up call due', fu], ['Arrived, weighment not entered', nw]], pipe, trend }
+    return { cur, alerts: [['Rawana confirmation overdue', od], ['Follow-up call due', fu], ['Rawana confirmed, weighment not entered', nw]], pipe, trend }
   }, [rows, per, now])
 
-  const sum = (k) => cur.reduce((a, r) => a + num(r[k]), 0), max = Math.max(1, ...trend.map((x) => x[1]))
-  const kpis = [['Vehicles', cur.length, 'navy'], ['Net dispatch from mines (MT)', f3(sum(NET)), 'green'], ['Net at weighbridge (MT)', f3(sum(WB)), 'blue'], ['Loading Received', f3(sum('Loading Received')), 'amber'], ['Correction amount', f3(sum('Correction amount')), 'dark']]
+  const sum = (k) => cur.reduce((a, r) => a + num(r[k]), 0), fees = cur.reduce((a, r) => a + correctionFee(r), 0), max = Math.max(1, ...trend.map((x) => x[1]))
+  const kpis = [['Completed vehicles', cur.length, 'navy'], ['Net dispatch from mines (MT)', f3(sum(NET)), 'green'], ['Net at weighbridge (MT)', f3(sum(WB)), 'blue'], ['Loading Received', f3(sum(LOAD)), 'amber'], ['Correction amount', f3(fees), 'dark']]
 
   return (
     <main className="mx-auto max-w-[1120px] px-4 py-8 sm:px-6">
@@ -56,7 +58,7 @@ export default function Dashboard({ token, onAuthError }) {
           {alerts.every(([, l]) => !l.length) ? <p className="text-xs text-[#7d8998]">Nothing needs attention.</p> :
             alerts.filter(([, l]) => l.length).map(([t, l]) => <p key={t} className="my-2 flex flex-wrap items-center gap-2 text-sm"><Chip className="bg-[#fff0ed] text-[#bf5a45]">{l.length}</Chip>{t}: <b>{l.map((r) => r['Vehicle Number']).join(', ')}</b></p>)}
         </Panel>
-        <Panel title="Vehicle pipeline" className="mb-4"><div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">{pipe.map(([s, n]) => <Stat key={s} label={s.replace('_', ' ')} value={n} tone="navy" />)}</div></Panel>
+        <Panel title="Incomplete vehicles by stage (all dates)" className="mb-4"><div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">{pipe.map(([s, n]) => <Stat key={s} label={s} value={n} tone="navy" />)}</div></Panel>
         <Panel title="Daily net dispatch (MT)" sub="Latest 14 days with records" className="mb-4">
           {!trend.length ? <p className="text-xs text-[#7d8998]">No weighed dispatch yet.</p> :
             <div role="img" aria-label="Daily net dispatch bar chart" className="flex h-44 items-end gap-1.5 pt-1.5">{trend.map(([d, v]) => (
